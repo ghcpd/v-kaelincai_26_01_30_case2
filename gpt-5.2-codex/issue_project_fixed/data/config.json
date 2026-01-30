@@ -1,4 +1,0 @@
-{
-  "api_endpoint": "https://api.payment-gateway.example.com",
-  "timeout_seconds": 10
-}
