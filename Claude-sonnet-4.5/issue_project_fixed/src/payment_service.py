@@ -1,14 +1,20 @@
 """
-Payment service module.
-Handles payment processing with third-party payment gateway.
+Payment service module - SECURED VERSION.
+Handles payment processing with security-hardened error handling.
 
-SECURITY ISSUE: This module logs sensitive information (API keys) in error messages.
+Security improvements:
+- Credentials NEVER logged in error messages
+- Secure error context without sensitive data
+- Credential redaction in all error paths
+- Reference IDs for troubleshooting
 """
 
 import time
+import uuid
 from typing import Dict, Any, Optional
 from src.config import Config
 from src.logger import setup_logger
+from src.security import CredentialRedactor
 
 
 class PaymentError(Exception):
@@ -20,7 +26,8 @@ class PaymentService:
     """
     Service for processing payments through external payment gateway.
     
-    SECURITY ISSUE: Logs sensitive credentials in error messages.
+    SECURITY: This version implements secure error handling that never
+    exposes credentials in logs or error messages.
     """
     
     def __init__(self, config: Config):
@@ -35,6 +42,34 @@ class PaymentService:
         self.api_key = config.api_key
         self.api_secret = config.api_secret
         self.api_endpoint = config.api_endpoint
+        
+        # Generate instance ID for correlation without exposing credentials
+        self.instance_id = str(uuid.uuid4())[:8]
+        
+        # Validate configuration on initialization
+        is_valid, missing = config.validate()
+        if not is_valid:
+            self.logger.warning(f"Configuration validation failed. Missing: {', '.join(missing)}")
+    
+    def _get_safe_api_key_reference(self) -> str:
+        """
+        Get a safe reference to the API key for logging.
+        
+        Returns:
+            Redacted API key suitable for logs
+        """
+        if not self.api_key:
+            return "[NOT_CONFIGURED]"
+        return CredentialRedactor.redact_credential(self.api_key)
+    
+    def _generate_reference_id(self) -> str:
+        """
+        Generate a reference ID for error tracking.
+        
+        Returns:
+            Unique reference ID
+        """
+        return f"ref_{self.instance_id}_{int(time.time())}"
     
     def _make_api_request(self, endpoint: str, data: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -102,29 +137,39 @@ class PaymentService:
             return result
             
         except ValueError as e:
-            # SECURITY ISSUE: Log includes sensitive configuration details
-            error_msg = f"Invalid payment data: {e}. Config: {self.config.get_all()}"
+            # SECURE: Log error context without sensitive configuration
+            ref_id = self._generate_reference_id()
+            error_msg = (
+                f"Invalid payment data: {str(e)}. "
+                f"Reference: {ref_id}"
+            )
             self.logger.error(error_msg)
             raise PaymentError(error_msg)
             
         except ConnectionError as e:
-            # CRITICAL SECURITY ISSUE: Logs expose API credentials in error messages
-            # This is the main bug we want to demonstrate
+            # SECURE: Provide debugging context WITHOUT exposing credentials
+            ref_id = self._generate_reference_id()
+            safe_api_key = self._get_safe_api_key_reference()
+            
             error_msg = (
-                f"Failed to connect to payment API. "
+                f"Payment API connection failed. "
                 f"Endpoint: {self.api_endpoint}, "
-                f"API Key: {self.api_key}, "
-                f"API Secret: {self.api_secret}, "
+                f"API Key: {safe_api_key}, "
+                f"Reference: {ref_id}, "
                 f"Error: {str(e)}"
             )
             self.logger.error(error_msg)
             raise PaymentError(error_msg)
             
         except Exception as e:
-            # SECURITY ISSUE: Generic exception handler also logs sensitive info
+            # SECURE: Generic exception handler with safe logging
+            ref_id = self._generate_reference_id()
+            safe_api_key = self._get_safe_api_key_reference()
+            
             error_msg = (
                 f"Unexpected error during payment processing. "
-                f"Credentials used - API Key: {self.api_key[:10]}..., "
+                f"API Key: {safe_api_key}, "
+                f"Reference: {ref_id}, "
                 f"Error: {str(e)}"
             )
             self.logger.error(error_msg)
@@ -140,6 +185,9 @@ class PaymentService:
         
         Returns:
             Refund result dictionary
+        
+        Raises:
+            PaymentError: If refund processing fails
         """
         self.logger.info(f"Processing refund for transaction: {transaction_id}")
         
@@ -150,14 +198,18 @@ class PaymentService:
             }
             
             result = self._make_api_request("/refunds", refund_data)
-            self.logger.info(f"Refund successful: {result['transaction_id']}")
+            self.logger.info(f"Refund successful: {result.get('transaction_id', 'N/A')}")
             return result
             
         except Exception as e:
-            # SECURITY ISSUE: Logs sensitive data in refund errors too
+            # SECURE: Refund errors also use safe logging
+            ref_id = self._generate_reference_id()
+            safe_api_key = self._get_safe_api_key_reference()
+            
             error_msg = (
-                f"Refund failed for {transaction_id}. "
-                f"Using API key: {self.api_key}. "
+                f"Refund failed for transaction {transaction_id}. "
+                f"API Key: {safe_api_key}, "
+                f"Reference: {ref_id}, "
                 f"Error: {str(e)}"
             )
             self.logger.error(error_msg)
@@ -168,17 +220,24 @@ class PaymentService:
         Validate API credentials by making a test request.
         
         Returns:
-            True if credentials are valid
+            True if credentials are valid, False otherwise
         """
         try:
             # Make a minimal test request
             self._make_api_request("/validate", {"test": True})
+            self.logger.info("Credential validation successful")
             return True
+            
         except Exception as e:
-            # SECURITY ISSUE: Validation errors also leak credentials
+            # SECURE: Validation errors NEVER log actual credentials
+            ref_id = self._generate_reference_id()
+            safe_api_key = self._get_safe_api_key_reference()
+            
+            # Note: We do NOT log api_secret at all, even redacted
             self.logger.error(
                 f"Credential validation failed. "
-                f"API Key: {self.api_key}, Secret: {self.api_secret}, "
+                f"API Key: {safe_api_key}, "
+                f"Reference: {ref_id}, "
                 f"Error: {str(e)}"
             )
             return False
