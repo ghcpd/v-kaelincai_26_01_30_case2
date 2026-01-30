@@ -1,8 +1,8 @@
 {
   "app_name": "PaymentAPI",
   "api_endpoint": "https://api.payment-gateway.example.com",
-  "api_key": "sk_test_EXAMPLE_KEY_REDACTED_12345",
-  "api_secret": "whsec_EXAMPLE_SECRET_REDACTED",
+  "api_key": "sk_live_example_placeholder",
+  "api_secret": "whsec_example_placeholder",
   "timeout": 30,
   "retry_attempts": 3
 }
